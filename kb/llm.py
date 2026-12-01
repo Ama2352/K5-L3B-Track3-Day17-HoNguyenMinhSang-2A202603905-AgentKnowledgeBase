@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Iterator
 
 from . import config
@@ -201,14 +202,15 @@ def _codex_cli(model: str, system: str, prompt: str, max_tokens: int) -> tuple[s
     import tempfile
 
     full = f"Follow these instructions exactly and do not use any tools.\n<system>\n{system}\n</system>\n\n{prompt}"
-    with tempfile.NamedTemporaryFile("r", suffix=".txt") as last:
+    with tempfile.TemporaryDirectory() as directory:
+        last = Path(directory) / "answer.txt"
         out = subprocess.run(
             ["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "-m", model,
-             "-c", "model_reasoning_effort=low", "-o", last.name, "-"],
-            input=full, capture_output=True, text=True, timeout=600, cwd=tempfile.gettempdir())
+             "-c", "model_reasoning_effort=low", "-o", str(last), "-"],
+            input=full, capture_output=True, encoding="utf-8", errors="replace", timeout=600, cwd=directory)
         if out.returncode != 0:
             raise RuntimeError(f"codex exec failed (exit {out.returncode}): {(out.stderr or out.stdout).strip()[-400:]}")
-        text = open(last.name).read().strip()
+        text = last.read_text(encoding="utf-8").strip()
     return text, approx_tokens(full), approx_tokens(text)
 
 

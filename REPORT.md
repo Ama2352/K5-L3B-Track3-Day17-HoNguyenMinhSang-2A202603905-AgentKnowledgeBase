@@ -45,13 +45,22 @@ Breadcrumb đưa tên trang và đề mục vào nội dung chunk mà BM25 lập
 
 ## 3. Agentic loop
 
-| Câu | Số bước | Chuỗi hành động | Dừng vì |
-|---|---|---|---|
-| (dừng ngay bước 1) | | | |
-| (phải `follow_links`) | | | |
-| q24 hoặc q25 | | | |
+Trace chạy với `codex-cli`, Luna làm judge và Sol sinh câu trả lời. Số bước chỉ đếm lượt judge sau lần tìm kiếm ban đầu.
 
-Agentic tốn thêm bao nhiêu lời gọi LLM / token so với flat?
+| Câu | Số bước | Chuỗi hành động | Dừng vì |
+|---|---:|---|---|
+| q01, kiểm tra hỗ trợ WebGL | 1 | `answer` | Đủ bằng chứng để nêu `GraphNexus.webGLSupport()` |
+| Câu bổ sung, tìm trang ngay sau Platforms and Dependencies theo liên kết điều hướng | 4 | `open_page` → `search` → `follow_links` → `answer` | Danh sách liên kết xác nhận **Vue Reference** là trang kế tiếp |
+| q24, giá giấy phép theo số lập trình viên | 2 | `search` (+1 mục) → `search` (+0 mục) | Không có bằng chứng mới. Agent trả lời “The documentation does not cover this.” |
+
+| Câu | Agentic, lời gọi và token vào/ra | Flat, lời gọi và token vào/ra |
+|---|---:|---:|
+| q01 | 2 · 1.092 / 49 | 1 · 632 / 37 |
+| Câu điều hướng | 5 · 7.204 / 219 | 1 · 939 / 9 |
+| q24 | 3 · 2.932 / 91 | 1 · 994 / 9 |
+| **Tổng** | **10 · 11.228 / 359** | **3 · 2.565 / 55** |
+
+Agentic thêm 7 lời gọi judge trên ba câu. Token là ước tính từ `codex-cli`. Ở q01, agent đã có đủ bằng chứng ngay từ đầu nhưng vẫn cần một lượt judge. Ở câu điều hướng, `follow_links` bổ sung dữ liệu mà chunk văn bản của Flat RAG bỏ sót. Câu này được dùng riêng để kiểm tra tool và không có trong 25 câu benchmark.
 
 ## 4. Compiled wiki
 

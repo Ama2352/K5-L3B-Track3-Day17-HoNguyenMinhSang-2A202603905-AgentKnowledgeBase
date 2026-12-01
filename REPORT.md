@@ -64,8 +64,13 @@ Agentic thêm 7 lời gọi judge trên ba câu. Token là ước tính từ `co
 
 ## 4. Compiled wiki
 
-- Dòng `CONFLICT:` tìm được (trích nguyên văn) và kết quả kiểm tra trên trang gốc: …
-- Chi phí index wiki (`out/index_costs.json`): … lời gọi, … token vào / … token ra.
+Wiki biên dịch 110 trang nguồn thành 22 bài chủ đề, nhận diện 16 bản sao khác section và đánh dấu 17 dòng mâu thuẫn cần kiểm tra.
+
+> CONFLICT: PDF chart export requires PDFKit and can optionally use SVG-to-PDFKit [graph-nexus-about-security] [graph-nexus-integrations-third-party-libraries] vs the built-in PDF writer requires no extra dependency, import, or script tag [graph-nexus-features-pdf-export]
+
+Đối chiếu với bản gốc, [Security](data/raw/graph-nexus-about-security.md#nexus-is-inherently-secure) ghi cần PDFKit và có thể dùng thêm SVG-to-PDFKit. [PDF Export](data/raw/graph-nexus-features-pdf-export.md#dependencies) ghi trình xuất PDF được tích hợp và không cần cài hay import thêm. [Platforms and Dependencies](data/raw/graph-nexus-integrations-third-party-libraries.md#runtime-dependencies) cũng ghi PDF export dùng PDFKit.
+
+Lần build đầy đủ ghi nhận 132 lượt gọi (110 lượt tạo ghi chú, 22 lượt biên dịch), 213.726 token vào và 54.940 token ra. Chi phí lập chỉ mục ước tính **0,4144 USD** theo cấu hình lab. Token từ `codex-cli` là số ước tính. Số liệu nằm trong `out/index_costs.json`.
 
 ## 5. Knowledge graph
 

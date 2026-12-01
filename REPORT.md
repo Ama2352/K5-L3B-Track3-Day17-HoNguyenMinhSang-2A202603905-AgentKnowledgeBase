@@ -10,7 +10,7 @@
 
 ## 1. Khám phá corpus
 
-| Section | Số trang | Section | Số trang |
+| Mục tài liệu | Số trang | Mục tài liệu | Số trang |
 |---|---:|---|---:|
 | `about` | 5 | `basics` | 8 |
 | `best-practices` | 7 | `examples` | 13 |
@@ -29,7 +29,7 @@ Trong 17 cặp gần trùng, 16 cặp nằm giữa `timeline-js` và `timeline-r
 
 Cùng dùng BM25, tắt embedding và lấy 6 chunk đầu. Kết quả là số trang gold khác nhau tìm được trên tổng số trang gold của mỗi câu.
 
-| Câu hỏi | Gold page | `fixed` top-6 | `heading` top-6 |
+| Câu hỏi | Trang tham chiếu | Trang tìm được với `fixed` | Trang tìm được với `heading` |
 |---|---|---:|---:|
 | q01 | WebGL | 1/1 | 1/1 |
 | q06 | Self Links, Graph Centrality | 2/2 | 2/2 |
@@ -45,18 +45,22 @@ Breadcrumb đưa tên trang và đề mục vào nội dung chunk mà BM25 lập
 
 Trace chạy với `codex-cli`, Luna làm judge và Sol sinh câu trả lời. Số bước chỉ đếm lượt judge sau lần tìm kiếm ban đầu.
 
-| Câu | Số bước | Chuỗi hành động | Dừng vì |
+| Câu | Số bước | Chuỗi hành động | Lý do dừng |
 |---|---:|---|---|
 | q01, kiểm tra hỗ trợ WebGL | 1 | `answer` | Đủ bằng chứng để nêu `GraphNexus.webGLSupport()` |
 | Câu bổ sung, tìm trang ngay sau Platforms and Dependencies theo liên kết điều hướng | 4 | `open_page` → `search` → `follow_links` → `answer` | Danh sách liên kết xác nhận **Vue Reference** là trang kế tiếp |
-| q24, giá giấy phép theo số lập trình viên | 2 | `search` (+1 mục) → `search` (+0 mục) | Không có bằng chứng mới. Agent trả lời “The documentation does not cover this.” |
+| q24, giá giấy phép theo số lập trình viên | 2 | `search` (thêm 1 mục) → `search` (không thêm mục nào) | Không có bằng chứng mới. Agent trả lời “The documentation does not cover this.” |
 
-| Câu | Agentic, lời gọi và token vào/ra | Flat, lời gọi và token vào/ra |
-|---|---:|---:|
-| q01 | 2 · 1.092 / 49 | 1 · 632 / 37 |
-| Câu điều hướng | 5 · 7.204 / 219 | 1 · 939 / 9 |
-| q24 | 3 · 2.932 / 91 | 1 · 994 / 9 |
-| **Tổng** | **10 · 11.228 / 359** | **3 · 2.565 / 55** |
+| Câu | Hệ thống | Lượt gọi LLM | Token vào | Token ra |
+|---|---|---:|---:|---:|
+| q01 | Agentic | 2 | 1.092 | 49 |
+| q01 | Flat | 1 | 632 | 37 |
+| Câu điều hướng | Agentic | 5 | 7.204 | 219 |
+| Câu điều hướng | Flat | 1 | 939 | 9 |
+| q24 | Agentic | 3 | 2.932 | 91 |
+| q24 | Flat | 1 | 994 | 9 |
+| **Tổng** | **Agentic** | **10** | **11.228** | **359** |
+| **Tổng** | **Flat** | **3** | **2.565** | **55** |
 
 Agentic thêm 7 lời gọi judge trên ba câu. Token là ước tính từ `codex-cli`. Ở q01, agent đã có đủ bằng chứng ngay từ đầu nhưng vẫn cần một lượt judge. Ở câu điều hướng, `follow_links` bổ sung dữ liệu mà chunk văn bản của Flat RAG bỏ sót. Câu này được dùng riêng để kiểm tra tool và không có trong 25 câu benchmark.
 
@@ -72,12 +76,31 @@ Lần build đầy đủ ghi nhận 132 lượt gọi (110 lượt tạo ghi ch�
 
 ## 5. Knowledge graph
 
-| Lớp | Node thêm mới theo loại | Cạnh theo quan hệ |
-|---|---|---|
-| Deterministic | **398** (Page 110, Section 11, Symbol 266, Object 11) | **1.242** (`IN_SECTION` 110, `NEXT` 95, `LINKS_TO` 347, `MENTIONS` 434, `MEMBER_OF` 256) |
-| LLM | **686** (Feature 213, Option 129, Value 112, Component 94, Method 57, Library 34, Event 28, Mode 19) | **811** (`CONFIGURED_BY` 214, `PART_OF` 209, `REQUIRES` 152, `DEFAULT_IS` 103, `ALTERNATIVE_TO` 46, `IGNORES` 40, `INCOMPATIBLE_WITH` 33, `REPLACED_BY` 14) |
-| Derived | **0** | **1.728** (`MENTIONED_IN` 1.148, `RELATED` 580) |
-| **Tổng** | **1.084** | **3.781** |
+Graph đầy đủ có **1.084 node** và **3.781 cạnh**. Lớp suy ra không tạo thêm node.
+
+| Loại node từ metadata | Số node | Loại node do LLM thêm | Số node |
+| --- | ---: | --- | ---: |
+| Page | 110 | Feature | 213 |
+| Section | 11 | Option | 129 |
+| Symbol | 266 | Value | 112 |
+| Object | 11 | Component | 94 |
+|  |  | Method | 57 |
+|  |  | Library | 34 |
+|  |  | Event | 28 |
+|  |  | Mode | 19 |
+| **Cộng** | **398** | **Cộng** | **686** |
+
+| Quan hệ từ metadata | Số cạnh | Quan hệ do LLM trích | Số cạnh | Quan hệ suy ra | Số cạnh |
+| --- | ---: | --- | ---: | --- | ---: |
+| `IN_SECTION` | 110 | `CONFIGURED_BY` | 214 | `MENTIONED_IN` | 1.148 |
+| `NEXT` | 95 | `PART_OF` | 209 | `RELATED` | 580 |
+| `LINKS_TO` | 347 | `REQUIRES` | 152 |  |  |
+| `MENTIONS` | 434 | `DEFAULT_IS` | 103 |  |  |
+| `MEMBER_OF` | 256 | `ALTERNATIVE_TO` | 46 |  |  |
+|  |  | `IGNORES` | 40 |  |  |
+|  |  | `INCOMPATIBLE_WITH` | 33 |  |  |
+|  |  | `REPLACED_BY` | 14 |  |  |
+| **Cộng** | **1.242** | **Cộng** | **811** | **Cộng** | **1.728** |
 
 Trong 811 triple ứng viên từ 110 phản hồi, bộ lọc loại **0/811 (0%)** vì sai ontology và **0/811 (0%)** vì evidence không đạt. Bản chỉ dùng metadata và lớp derived có 398 node, 1.398 cạnh. Bản đầy đủ dùng 110 lượt gọi, 147.480 token vào và 51.779 token ra, với chi phí ước tính **0,8127 USD**.
 
@@ -93,10 +116,10 @@ Triple `chart.load —INCOMPATIBLE_WITH→ map mode` diễn đạt sai phạm vi
 
 Ở q11, cả GraphRAG và Flat top-6 đều tìm được **3/3 trang gold** gồm PDF Export, Security và Platforms and Dependencies. Trong các đoạn được gửi cho model, GraphRAG xếp PDF Export đầu tiên. Ba trang còn lại của Flat top-6 là Architecture, Nexus Documentation và Chart Export.
 
-| Hub cut-off | Node | Cạnh | Trang trong subgraph | Trả lời q11 |
+| Giới hạn mở rộng qua hub | Số node | Số cạnh | Số trang trong subgraph | Câu trả lời q11 |
 |---|---:|---:|---:|---|
-| Bậc > 40 | 194 | 401 | 51 | Chọn phía cần PDFKit |
-| Tắt | 366 | 975 | 93 | Vẫn chọn phía cần PDFKit |
+| Dừng mở rộng ở hub có bậc trên 40 | 194 | 401 | 51 | Cần PDFKit |
+| Không giới hạn bậc | 366 | 975 | 93 | Cần PDFKit |
 
 Bỏ ngưỡng thêm 42 trang và câu trả lời vẫn như cũ. GraphRAG chọn đoạn `Introduction` của PDF Export và giữ một fact rằng trình ghi PDF được tích hợp. Ngữ cảnh thiếu câu đầy đủ trong `Dependencies` nói không cần cài hay import thêm. Hai fact từ Security và Platforms and Dependencies cùng nêu PDFKit, và model bỏ sót mâu thuẫn dù recall ở cấp trang đạt 100%.
 
@@ -104,14 +127,14 @@ Bỏ ngưỡng thêm 42 trang và câu trả lời vẫn như cũ. GraphRAG ch�
 
 Đã chạy 150 lượt (6 hệ thống × 25 câu), 0 lỗi. Sol sinh và chấm câu trả lời, Luna điều khiển retrieval của Agentic. Bảng từng câu và chi phí index nằm trong [out/benchmark.md](out/benchmark.md).
 
-| system | accuracy | gold-page recall | latency (s) | LLM calls | tokens in / out | cost / q (USD) | errors |
-|---|---|---|---|---|---|---|---|
-| closed_book | 36% | 0% | 13.68 | 1.0 | 67 / 42 | 0.0006 | 0 |
-| flat | 86% | 93% | 10.26 | 1.0 | 1137 / 55 | 0.0028 | 0 |
-| agentic | 88% | 92% | 23.72 | 2.3 | 2368 / 89 | 0.0025 | 0 |
-| wiki | 74% | 98% | 10.74 | 1.0 | 1735 / 45 | 0.0039 | 0 |
-| graph | 76% | 93% | 10.98 | 1.0 | 2737 / 42 | 0.0059 | 0 |
-| hybrid | 78% | 98% | 12.04 | 1.0 | 2820 / 41 | 0.0061 | 0 |
+| Hệ thống | Độ chính xác | Truy hồi trang gold | Độ trễ (giây) | Lượt gọi LLM | Token vào | Token ra | Chi phí mỗi câu (USD) | Số lỗi |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `closed_book` | 36% | 0% | 13.68 | 1.0 | 67 | 42 | 0.0006 | 0 |
+| `flat` | 86% | 93% | 10.26 | 1.0 | 1137 | 55 | 0.0028 | 0 |
+| `agentic` | 88% | 92% | 23.72 | 2.3 | 2368 | 89 | 0.0025 | 0 |
+| `wiki` | 74% | 98% | 10.74 | 1.0 | 1735 | 45 | 0.0039 | 0 |
+| `graph` | 76% | 93% | 10.98 | 1.0 | 2737 | 42 | 0.0059 | 0 |
+| `hybrid` | 78% | 98% | 12.04 | 1.0 | 2820 | 41 | 0.0061 | 0 |
 
 **Theo loại câu.** Flat và Agentic cùng dẫn đầu `single_hop` (92%). Ở q03, cả hai nêu đúng layout organic và tính chất force-directed. Flat, Agentic và Wiki cùng dẫn `multi_hop` (88%). Ở q17, cả ba nêu được Beta dùng được trong production và giải thích rủi ro thay đổi API. Agentic dẫn `aggregation` (100%) nhờ trả lời đầy đủ hơn ở q07. Wiki dẫn `conflict` (100%, một câu) nhờ nêu cả hai phía về PDFKit ở q11. Flat, Agentic, Graph và Hybrid cùng đạt 67% ở `cross_component`. Graph và Hybrid trả lời đủ hơn ở q09 nhưng hụt q14. Năm hệ truy hồi đều đạt 100% ở `unanswerable`. Closed-book nhầm SDK ở q24 và bịa giá 0 USD.
 

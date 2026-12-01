@@ -2,7 +2,7 @@
 
 > Sao chép tệp này thành `REPORT.md` ở gốc repo. Tối đa 4 trang. Mỗi nhận định nên dẫn về một con số hoặc một câu hỏi cụ thể (`q11`, `q14`…).
 
-**Họ tên:** … · **MSSV:** … · **Provider / model:** `LLM_PROVIDER=…`, `MODEL_STRONG=…`, `MODEL_FAST=…`
+**Họ tên:** Hồ Nguyễn Minh Sang · **MSSV:** 2A202603905 · **Provider / model:** `LLM_PROVIDER=codex-cli`, `MODEL_STRONG=gpt-6.2-sol`, `MODEL_FAST=gpt-6-luna`
 
 ## 0. Đọc repo (mục 0.1)
 
@@ -25,7 +25,7 @@
 - Gần trùng: 17 cặp (34 trang) theo Jaccard ≥ 0,5 trên tập cụm 5 từ liên tiếp, sau khi chuyển chữ thường và tách từ. Có 16 cặp giữa `timeline-js` và `timeline-react`, và 1 cặp trong `installing`.
 - API symbol phổ biến nhất: `Chart.load` (12 trang), `Chart.layout` (10), `Chart.foreground` (8). Mỗi symbol được tính tối đa một lần trên mỗi trang, dựa vào metadata `symbols`.
 
-Nhận xét (2–4 câu): đặc điểm nào làm chunk-level retrieval khó?
+Trong 17 cặp gần trùng, 16 cặp nằm giữa `timeline-js` và `timeline-react`, nên các đoạn lặp lại có thể chiếm nhiều vị trí trong top-k và làm giảm số nguồn khác nhau mà mô hình đọc được. Thông tin về xuất PDF cũng nằm ở hai trang: `PDF Export` nói trình ghi PDF đã tích hợp sẵn, còn `Security` nói cần PDFKit. Nếu top-k chỉ chứa đoạn từ một trong hai trang, mô hình có thể trả lời dứt khoát mà bỏ qua mâu thuẫn trong tài liệu.
 
 ## 2. Chunking, BM25, flat RAG
 

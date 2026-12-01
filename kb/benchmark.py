@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import config, llm
 
@@ -36,15 +38,15 @@ def _systems() -> dict:
 
 
 def load_questions() -> list[dict]:
-    return json.loads((config.DATA / "questions.json").read_text())
+    return json.loads((config.DATA / "questions.json").read_text(encoding="utf-8"))
 
 
 # --------------------------------------------------------------------------- metrics
 def page_recall(pages: list[str], gold: list[str]) -> float | None:
     """Fraction of gold pages that appear in `pages`. None when there are no gold pages
     (unanswerable questions), so they do not distort the average."""
-    # Part 7 — TODO: recall over gold pages, None for empty gold
-    raise NotImplementedError("TODO(Part 7): recall over gold pages, None for empty gold")
+    gold_pages = set(gold)
+    return len(gold_pages.intersection(pages)) / len(gold_pages) if gold_pages else None
 
 
 JUDGE_SYSTEM = """You grade answers about a software SDK against a reference answer.
@@ -64,8 +66,21 @@ def judge(q: dict, answer: str) -> dict:
     """LLM-as-judge on the strong tier. Returns {"score": float in {0, 0.5, 1}, "reason": str}.
     Shortcut without an LLM call: for an unanswerable question, an answer containing ABSTAIN
     scores 1. Clamp anything unexpected to the nearest allowed value."""
-    # Part 7 — TODO: abstention shortcut, prompt, parse, clamp
-    raise NotImplementedError("TODO(Part 7): abstention shortcut, prompt, parse, clamp")
+    if q["type"] == "unanswerable" and ABSTAIN in answer.casefold():
+        return {"score": 1.0, "reason": "The answer correctly abstained."}
+
+    prompt = f"Question: {q['question']}\n\nReference answer: {q['expected']}\n\nAnswer to grade: {answer}"
+    raw = llm.chat(prompt, system=JUDGE_SYSTEM, tier="strong", max_tokens=220)
+    parsed = llm.parse_json(raw, default={})
+    if not isinstance(parsed, dict):
+        parsed = {}
+    try:
+        score = float(parsed.get("score"))
+    except (TypeError, ValueError, OverflowError):
+        score = 0.0
+    score = min((0.0, 0.5, 1.0), key=lambda allowed: abs(allowed - score)) if math.isfinite(score) else 0.0
+    reason = parsed.get("reason")
+    return {"score": score, "reason": reason if isinstance(reason, str) else "No valid judge reason."}
 
 
 # --------------------------------------------------------------------------- run
@@ -80,7 +95,13 @@ def run_one(system: str, fn, q: dict) -> dict:
         out, error = {"answer": "", "pages": []}, f"{type(e).__name__}: {e}"
     latency = time.perf_counter() - t0
     u = llm.reset_usage()
-    verdict = judge(q, out["answer"]) if not error else {"score": 0.0, "reason": error}
+    if not error:
+        try:
+            verdict = judge(q, out["answer"])
+        except Exception as e:
+            error = f"Judge {type(e).__name__}: {e}"
+    if error:
+        verdict = {"score": 0.0, "reason": error}
     llm.reset_usage()
     return {"id": q["id"], "type": q["type"], "system": system, "answer": out["answer"],
             "pages": out.get("pages", []), "recall": page_recall(out.get("pages", []), q["gold_pages"]),
@@ -103,11 +124,14 @@ def run(systems: list[str], ids: list[str] | None = None) -> None:
     questions = [q for q in load_questions() if not ids or q["id"] in ids]
     done = set()
     if RESULTS.exists():
-        done = {(r["system"], r["id"]) for r in map(json.loads, RESULTS.read_text().splitlines())}
+        latest = {(r["system"], r["id"]): r for r in map(json.loads, RESULTS.read_text(encoding="utf-8").splitlines())}
+        done = {key for key, row in latest.items() if not row.get("error")}
     jobs = [(s, q) for s in systems for q in questions if (s, q["id"]) not in done]
     print(f"{len(jobs)} runs to do ({len(done)} already in {RESULTS.name}), {config.WORKERS} workers")
-    with RESULTS.open("a") as f:
-        for i, row in enumerate(llm.imap(lambda job: run_one(job[0], table[job[0]], job[1]), jobs), 1):
+    with ThreadPoolExecutor(max_workers=config.WORKERS) as pool, RESULTS.open("a", encoding="utf-8") as f:
+        pending = [pool.submit(run_one, system, table[system], question) for system, question in jobs]
+        for i, completed in enumerate(as_completed(pending), 1):
+            row = completed.result()
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()
             print(f"  [{i}/{len(jobs)}] {row['system']:11s} {row['id']} score={row['score']} "
@@ -148,7 +172,7 @@ def _price_line(rows) -> str:
 def report() -> str:
     if not RESULTS.exists():
         raise SystemExit("no results yet: run `python -m kb.benchmark` first")
-    rows = [json.loads(line) for line in RESULTS.read_text().splitlines()]
+    rows = [json.loads(line) for line in RESULTS.read_text(encoding="utf-8").splitlines()]
     latest = {(r["system"], r["id"]): r for r in rows}          # last run wins
     by_sys = defaultdict(list)
     for r in latest.values():
@@ -189,7 +213,7 @@ def report() -> str:
               "indexing cost is priced when the index is built. "
               "Latency = max(wall time, recorded LLM time): cache hits replay the original call latency."]
     text = "\n".join(lines) + "\n"
-    REPORT.write_text(text)
+    REPORT.write_text(text, encoding="utf-8")
     return text
 
 

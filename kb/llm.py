@@ -8,7 +8,7 @@ Providers (LLM_PROVIDER in .env):
   bedrock    - AWS Bedrock Converse (AWS_BEARER_TOKEN_BEDROCK or normal AWS creds, AWS_REGION)
   openai     - any OpenAI-compatible endpoint (OPENAI_API_KEY, optional OPENAI_BASE_URL)
   claude-cli - local `claude -p` (instructor dry runs; slow, no exact token counts)
-  codex-cli  - local `codex exec` (instructor dry runs; slow, no exact token counts)
+  codex-cli  - local Codex app-server (uses the CLI login; token counts are estimates)
   stub       - deterministic fake used by tests/test_offline.py
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from queue import Empty, Queue
 from typing import Callable, Iterator
 
 from . import config
@@ -115,16 +116,17 @@ def approx_tokens(text: str) -> int:
 # --------------------------------------------------------------------------- cache
 def _load_cache() -> dict[str, dict]:
     global _cache
-    if _cache is None:
-        _cache = {}
-        if _CACHE_FILE.exists():
-            for line in _CACHE_FILE.read_text().splitlines():
-                try:
-                    row = json.loads(line)
-                    _cache[row["key"]] = row
-                except (json.JSONDecodeError, KeyError):
-                    continue
-    return _cache
+    with _lock:
+        if _cache is None:
+            _cache = {}
+            if _CACHE_FILE.exists():
+                for line in _CACHE_FILE.read_text(encoding="utf-8").splitlines():
+                    try:
+                        row = json.loads(line)
+                        _cache[row["key"]] = row
+                    except (json.JSONDecodeError, KeyError):
+                        continue
+        return _cache
 
 
 def _cache_key(model: str, system: str, prompt: str, max_tokens: int) -> str:
@@ -203,14 +205,79 @@ def _codex_cli(model: str, system: str, prompt: str, max_tokens: int) -> tuple[s
 
     full = f"Follow these instructions exactly and do not use any tools.\n<system>\n{system}\n</system>\n\n{prompt}"
     with tempfile.TemporaryDirectory() as directory:
-        last = Path(directory) / "answer.txt"
-        out = subprocess.run(
-            ["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "-m", model,
-             "-c", "model_reasoning_effort=low", "-o", str(last), "-"],
-            input=full, capture_output=True, encoding="utf-8", errors="replace", timeout=600, cwd=directory)
-        if out.returncode != 0:
-            raise RuntimeError(f"codex exec failed (exit {out.returncode}): {(out.stderr or out.stdout).strip()[-400:]}")
-        text = last.read_text(encoding="utf-8").strip()
+        errors = Path(directory) / "stderr.txt"
+        with errors.open("wb") as stderr, subprocess.Popen(
+            ["codex", "app-server", "--listen", "stdio://", "-c", "features.shell_tool=false",
+             "-c", 'web_search="disabled"'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+            encoding="utf-8", errors="replace", cwd=directory,
+        ) as process:
+            messages = Queue()
+            deadline = time.monotonic() + (120 if max_tokens <= 500 else 600)
+
+            def read_messages() -> None:
+                try:
+                    for line in process.stdout:
+                        try:
+                            messages.put(json.loads(line))
+                        except json.JSONDecodeError:
+                            continue
+                finally:
+                    messages.put(None)
+
+            def send(message: dict) -> None:
+                process.stdin.write(json.dumps(message) + "\n")
+                process.stdin.flush()
+
+            def receive() -> dict:
+                try:
+                    message = messages.get(timeout=max(0, deadline - time.monotonic()))
+                except Empty:
+                    raise TimeoutError("Codex app-server did not complete the request in time") from None
+                if message is None:
+                    detail = errors.read_text(encoding="utf-8", errors="replace").strip()[-400:]
+                    raise RuntimeError(f"Codex app-server exited before replying: {detail}")
+                if message.get("error"):
+                    raise RuntimeError(f"Codex app-server request failed: {message['error'].get('message', '')}")
+                return message
+
+            def request(identifier: int, method: str, params: dict) -> dict:
+                send({"id": identifier, "method": method, "params": params})
+                while True:
+                    message = receive()
+                    if message.get("id") == identifier:
+                        return message["result"]
+
+            reader = threading.Thread(target=read_messages, daemon=True)
+            reader.start()
+            try:
+                request(1, "initialize", {"clientInfo": {"name": "lab_benchmark", "version": "1.0.0"}})
+                send({"method": "initialized"})
+                thread = request(2, "thread/start", {
+                    "model": model, "cwd": directory, "sandbox": "read-only",
+                    "approvalPolicy": "never", "ephemeral": True,
+                })
+                send({"id": 3, "method": "turn/start", "params": {
+                    "threadId": thread["thread"]["id"], "effort": "low",
+                    "input": [{"type": "text", "text": full, "text_elements": []}],
+                }})
+                text = ""
+                while True:
+                    message = receive()
+                    if message.get("method") == "item/completed":
+                        item = message["params"]["item"]
+                        if item.get("type") == "agentMessage":
+                            text = item["text"].strip()
+                    elif message.get("method") == "turn/completed":
+                        turn = message["params"]["turn"]
+                        if turn.get("status") != "completed" or not text:
+                            raise RuntimeError("Codex app-server returned no complete agent message")
+                        break
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=10)
+                reader.join(timeout=5)
     return text, approx_tokens(full), approx_tokens(text)
 
 
@@ -271,7 +338,7 @@ def chat(prompt: str, system: str = "You are a helpful assistant.", tier: str = 
         row = {"key": key, "text": text, "in": tin, "out": tout, "sec": round(sec, 2)}
         with _lock:
             cache[key] = row
-            with _CACHE_FILE.open("a") as f:
+            with _CACHE_FILE.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return text
 

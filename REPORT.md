@@ -1,14 +1,12 @@
 # Báo cáo Lab Day 17 — Agent Knowledge Base
 
-> Sao chép tệp này thành `REPORT.md` ở gốc repo. Tối đa 4 trang. Mỗi nhận định nên dẫn về một con số hoặc một câu hỏi cụ thể (`q11`, `q14`…).
-
 **Họ tên:** Hồ Nguyễn Minh Sang · **MSSV:** 2A202603905 · **Provider / model:** `LLM_PROVIDER=codex-cli`, `MODEL_STRONG=gpt-6.2-sol`, `MODEL_FAST=gpt-6-luna`
 
-## 0. Đọc repo (mục 0.1)
+## 0. Đọc repo
 
-1. Vì sao benchmark công bằng giữa các hệ thống? Token của các thread song song được cộng vào đâu?
-2. Metadata của một trang trong `data/raw/`; `prev/next`, `links`, `symbols` dùng ở phần nào?
-3. Các loại câu hỏi trong `questions.json`; loại nào bạn đoán flat RAG sẽ thua (ghi lại để đối chiếu ở mục 7)?
+- Benchmark dùng chung câu hỏi, model sinh và thang điểm. Các hệ retrieval dùng chung `generate()`. `llm.usage()` lưu số liệu theo thread, `llm.imap()` gộp số liệu worker vào thread cha và `run_one()` tách lượt chấm khỏi số lượt gọi của hệ thống.
+- Front matter có URL, tiêu đề, section, `prev`, `next`, `links`, `symbols`. `next` và `links` phục vụ duyệt agentic và tạo cạnh `NEXT`/`LINKS_TO`. `symbols` dùng cho `MENTIONS`/`MEMBER_OF`. `prev` lưu điều hướng ngược. Slug lấy từ tên tệp.
+- Bộ câu hỏi gồm `single_hop` (13), `multi_hop` (4), `cross_component` (3), `aggregation` (2), `conflict` (1) và `unanswerable` (2). Từ phép thử CP2, mình kỳ vọng Flat dễ thiếu bằng chứng ở nhóm nhiều nguồn, nhất là `cross_component` và `conflict`.
 
 ## 1. Khám phá corpus
 
@@ -74,35 +72,57 @@ Lần build đầy đủ ghi nhận 132 lượt gọi (110 lượt tạo ghi ch�
 
 ## 5. Knowledge graph
 
-| Loại node / quan hệ | Số lượng | Lớp |
+| Lớp | Node thêm mới theo loại | Cạnh theo quan hệ |
 |---|---|---|
-| … | … | … |
+| Deterministic | **398** (Page 110, Section 11, Symbol 266, Object 11) | **1.242** (`IN_SECTION` 110, `NEXT` 95, `LINKS_TO` 347, `MENTIONS` 434, `MEMBER_OF` 256) |
+| LLM | **686** (Feature 213, Option 129, Value 112, Component 94, Method 57, Library 34, Event 28, Mode 19) | **811** (`CONFIGURED_BY` 214, `PART_OF` 209, `REQUIRES` 152, `DEFAULT_IS` 103, `ALTERNATIVE_TO` 46, `IGNORES` 40, `INCOMPATIBLE_WITH` 33, `REPLACED_BY` 14) |
+| Derived | **0** | **1.728** (`MENTIONED_IN` 1.148, `RELATED` 580) |
+| **Tổng** | **1.084** | **3.781** |
 
-- Tỉ lệ triple bị loại: sai ontology …%, sai evidence …%.
-- 3 triple hữu ích nhất: …
-- 1 triple sai lọt qua bộ lọc, và vì sao lọt: …
+Trong 811 triple ứng viên từ 110 phản hồi, bộ lọc loại **0/811 (0%)** vì sai ontology và **0/811 (0%)** vì evidence không đạt. Bản chỉ dùng metadata và lớp derived có 398 node, 1.398 cạnh. Bản đầy đủ dùng 110 lượt gọi, 147.480 token vào và 51.779 token ra, với chi phí ước tính **0,8127 USD**.
+
+Ba triple hữu ích trong lần chạy gồm
+
+- `view3d —INCOMPATIBLE_WITH→ map mode`, giải thích vì sao bật bản đồ khiến tùy chọn 3D bị bỏ qua ở q10. [3D View](data/raw/graph-nexus-features-3d-view.md)
+- `pageRank —IGNORES→ Self Links`, trả lời phần PageRank của q06. [Self Links](data/raw/graph-nexus-features-self-links.md)
+- `chart.layout —DEFAULT_IS→ Organic`, trả lời phần layout mặc định của q03. [Layout Basics](data/raw/graph-nexus-basics-layout-basics.md)
+
+Triple `chart.load —INCOMPATIBLE_WITH→ map mode` diễn đạt sai phạm vi của tài liệu. Nguồn chỉ nói rằng tải dữ liệu **sau khi** gọi `chart.map().show()` sẽ đóng bản đồ và quay về network mode. Evidence có thật và quan hệ thuộc ontology nên bộ lọc vẫn giữ triple, dù đã mất điều kiện về thứ tự gọi. [Map Mode](data/raw/graph-nexus-basics-map-mode.md)
 
 ## 6. GraphRAG
 
-- q11: trang nào lọt vào subgraph? So với top-6 của flat: …
-- Bỏ hub cut-off thì sao (số node, chất lượng câu trả lời): …
+Ở q11, cả GraphRAG và Flat top-6 đều tìm được **3/3 trang gold** gồm PDF Export, Security và Platforms and Dependencies. Trong các đoạn được gửi cho model, GraphRAG xếp PDF Export đầu tiên. Ba trang còn lại của Flat top-6 là Architecture, Nexus Documentation và Chart Export.
+
+| Hub cut-off | Node | Cạnh | Trang trong subgraph | Trả lời q11 |
+|---|---:|---:|---:|---|
+| Bậc > 40 | 194 | 401 | 51 | Chọn phía cần PDFKit |
+| Tắt | 366 | 975 | 93 | Vẫn chọn phía cần PDFKit |
+
+Bỏ ngưỡng thêm 42 trang và câu trả lời vẫn như cũ. GraphRAG chọn đoạn `Introduction` của PDF Export và giữ một fact rằng trình ghi PDF được tích hợp. Ngữ cảnh thiếu câu đầy đủ trong `Dependencies` nói không cần cài hay import thêm. Hai fact từ Security và Platforms and Dependencies cùng nêu PDFKit, và model bỏ sót mâu thuẫn dù recall ở cấp trang đạt 100%.
 
 ## 7. Benchmark
 
-Dán bảng chính từ `out/benchmark.md`:
+Đã chạy 150 lượt (6 hệ thống × 25 câu), 0 lỗi. Sol sinh và chấm câu trả lời, Luna điều khiển retrieval của Agentic. Bảng từng câu và chi phí index nằm trong [out/benchmark.md](out/benchmark.md).
 
 | system | accuracy | gold-page recall | latency (s) | LLM calls | tokens in / out | cost / q (USD) | errors |
 |---|---|---|---|---|---|---|---|
+| closed_book | 36% | 0% | 13.68 | 1.0 | 67 / 42 | 0.0006 | 0 |
+| flat | 86% | 93% | 10.26 | 1.0 | 1137 / 55 | 0.0028 | 0 |
+| agentic | 88% | 92% | 23.72 | 2.3 | 2368 / 89 | 0.0025 | 0 |
+| wiki | 74% | 98% | 10.74 | 1.0 | 1735 / 45 | 0.0039 | 0 |
+| graph | 76% | 93% | 10.98 | 1.0 | 2737 / 42 | 0.0059 | 0 |
+| hybrid | 78% | 98% | 12.04 | 1.0 | 2820 / 41 | 0.0061 | 0 |
 
-1. Hệ thống thắng ở từng loại câu, và vì sao (1–2 câu cụ thể làm dẫn chứng): …
-2. Recall có giải thích được accuracy không? Trường hợp recall cao mà vẫn sai: …
-3. Điểm hoà vốn của wiki / graph (cách tính và kết quả): …
-4. Kiểm tra tay 5 câu: đồng ý với judge …/5. Thiên lệch có thể có khi judge cùng model với generator: …
+**Theo loại câu.** Flat và Agentic cùng dẫn đầu `single_hop` (92%). Ở q03, cả hai nêu đúng layout organic và tính chất force-directed. Flat, Agentic và Wiki cùng dẫn `multi_hop` (88%). Ở q17, cả ba nêu được Beta dùng được trong production và giải thích rủi ro thay đổi API. Agentic dẫn `aggregation` (100%) nhờ trả lời đầy đủ hơn ở q07. Wiki dẫn `conflict` (100%, một câu) nhờ nêu cả hai phía về PDFKit ở q11. Flat, Agentic, Graph và Hybrid cùng đạt 67% ở `cross_component`. Graph và Hybrid trả lời đủ hơn ở q09 nhưng hụt q14. Năm hệ truy hồi đều đạt 100% ở `unanswerable`. Closed-book nhầm SDK ở q24 và bịa giá 0 USD.
 
-Giới hạn của kết quả (cỡ mẫu, số lần chạy, giá token có thật hay placeholder): …
+**Recall và accuracy.** Graph đạt recall 100% ở q17 nhưng từ chối trả lời và nhận 0 điểm. Flat đạt recall 50% ở q10 nhưng vẫn nhận 1 điểm vì trang 3D View chứa cả chi tiết bản đồ luôn 2D và `view3d` bị bỏ qua. Recall cấp trang đo độ phủ nguồn. Việc chọn đoạn chứa đúng bằng chứng quyết định liệu nguồn đó có giúp trả lời được câu hỏi hay không.
+
+**Hòa vốn.** Số câu hòa vốn là `chi phí index / (chi phí Flat mỗi câu − chi phí hệ có index mỗi câu)` khi mẫu số dương. So với Flat (0,002822 USD/câu), Wiki đắt thêm 0,001102 USD/câu và Graph đắt thêm 0,003069 USD/câu, nên cả hai không hòa vốn theo chi phí token trong phép đo này. Hybrid cũng dùng index của Graph và đắt hơn Flat.
+
+**Kiểm tra judge.** Chấm tay theo đáp án tham chiếu và đồng ý **5/5** với judge. Các ca là q03/Flat (1), q06/Agentic (1), q10/Flat (1), q11/Wiki (1) và q24/Closed-book (0). Judge cùng model có thể ưu ái cách diễn đạt quen thuộc hoặc câu dài. Mẫu kiểm nhỏ và chỉ có một lần chạy. Token từ CLI là ước tính. Cột USD dùng giá cấu hình và loại trừ chi phí judge.
+
+**Bootstrap ghép cặp.** Lấy mẫu lại 25 câu có hoàn lại, 1.000 lần với seed 2026. Agentic hơn Flat **2 điểm phần trăm**, với khoảng tin cậy 95% **[−4, +8] điểm phần trăm**. Khoảng chứa 0 nên chưa đủ bằng chứng Agentic tốt hơn trên tổng thể.
 
 ## 8. Khuyến nghị
 
-> *"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn … vì …"*
-
-(3–5 câu, dựa trên số liệu ở mục 7.)
+Với bộ tài liệu SDK tương tự, mình sẽ chọn Flat làm mặc định vì đạt 86% với độ trễ trung bình 10,26 giây. Với câu tổng hợp, mình sẽ dùng Agentic khi có thể chấp nhận độ trễ trung bình 23,72 giây để lấy thêm bằng chứng. Với tài liệu thường có mô tả mâu thuẫn, mình sẽ dùng Wiki cho nhóm đó và đo lại trên nhiều câu hơn vì kết quả 100% hiện dựa trên một câu.

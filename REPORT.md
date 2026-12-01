@@ -29,11 +29,19 @@ Trong 17 cặp gần trùng, 16 cặp nằm giữa `timeline-js` và `timeline-r
 
 ## 2. Chunking, BM25, flat RAG
 
-| Câu hỏi | Gold page | `fixed` top-6 có gold? | `heading` top-6 có gold? |
-|---|---|---|---|
-| … | … | … | … |
+Cùng dùng BM25, tắt embedding và lấy 6 chunk đầu. Kết quả là số trang gold khác nhau tìm được trên tổng số trang gold của mỗi câu.
 
-Vì sao breadcrumb và tokenizer tách `camelCase` giúp BM25?
+| Câu hỏi | Gold page | `fixed` top-6 | `heading` top-6 |
+|---|---|---:|---:|
+| q01 | WebGL | 1/1 | 1/1 |
+| q06 | Self Links, Graph Centrality | 2/2 | 2/2 |
+| q07 | Graph Centrality | 1/1 | 1/1 |
+| q10 | 3D View, Map Mode | 1/2 | 1/2 |
+| q11 | PDF Export, Security, Platforms and Dependencies | 2/3 | 3/3 |
+
+Cả hai tìm thấy ít nhất một trang gold ở 5/5 câu. `heading` tìm được 8/9 trang gold tính theo từng câu, so với 7/9 của `fixed`, nhờ đưa trang PDF Export vào hạng 6 ở q11. Ở q10, cả hai chỉ tìm được trang 3D View và đều bỏ sót Map Mode.
+
+Breadcrumb đưa tên trang và đề mục vào nội dung chunk mà BM25 lập chỉ mục. Chẳng hạn, `PDF Export > Dependencies` giữ các từ về xuất PDF ngay cả khi phần thân mở đầu bằng “None”. Tokenizer giữ tên `chart.load` và thêm `chart`, `load`, đồng thời tách `setMapMode` thành `set`, `map`, `mode`. Nhờ vậy, cả truy vấn dùng tên API đầy đủ và truy vấn viết bằng từ thông thường đều có thể khớp.
 
 ## 3. Agentic loop
 
